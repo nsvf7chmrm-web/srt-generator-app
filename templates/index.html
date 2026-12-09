@@ -150,8 +150,8 @@
         </p>
 
         <form id="video-form" action="/generate" method="post" enctype="multipart/form-data">
-          <label>Subir video</label>
-          <input type="file" name="file" accept="video/*" required>
+          <label>Subir video o audio</label>
+          <input type="file" name="file" accept="video/*,audio/*,.wav,.mp3,.m4a,.flac" required>
 
           <label>Idioma original</label>
           <select name="language">
@@ -161,11 +161,13 @@
             <option value="it">Italiano</option>
             <option value="pt">Portugués</option>
             <option value="de">Alemán</option>
-            <option value="auto">Detectar automáticamente</option>
+            <option value="auto" selected>Detectar automáticamente</option>
           </select>
 
           <label>Tipo de audio</label>
           <select name="audio_profile">
+            <option value="song">Canción completa / videoclip</option>
+            <option value="vocals">Voz cantada aislada</option>
             <option value="clean">Audio limpio</option>
             <option value="music_effects">Película con música y efectos</option>
             <option value="old_film" selected>Película antigua / audio difícil</option>
