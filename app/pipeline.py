@@ -145,7 +145,7 @@ def is_bad_segment(text: str, duration: float, language: str) -> bool:
     if is_repetitive_text(t):
         return True
 
-    if language != "en" and looks_like_english(t):
+    if language not in ("en", "auto") and looks_like_english(t):
         return True
 
     return False
@@ -153,6 +153,8 @@ def is_bad_segment(text: str, duration: float, language: str) -> bool:
 
 def get_profile_settings(audio_profile: str) -> dict:
     profiles = {
+        "song": {"chunk_duration": 0, "min_silence_duration_ms": 900, "no_speech_threshold": 0.6},
+        "vocals": {"chunk_duration": 0, "min_silence_duration_ms": 900, "no_speech_threshold": 0.6},
         "clean": {
             "chunk_duration": 60,
             "min_silence_duration_ms": 600,
@@ -182,18 +184,19 @@ def transcribe_chunk(
 ):
     settings = get_profile_settings(audio_profile)
 
+    musical = audio_profile in ("song", "vocals")
     transcribe_kwargs = {
         "task": "transcribe",
-        "beam_size": 1,
-        "best_of": 1,
+        "beam_size": 5 if musical else 1,
+        "best_of": 5 if musical else 1,
         "temperature": 0.0,
-        "vad_filter": True,
+        "vad_filter": not musical,
         "vad_parameters": {
             "min_silence_duration_ms": settings["min_silence_duration_ms"],
         },
         "word_timestamps": True,
         "condition_on_previous_text": False,
-        "compression_ratio_threshold": 2.0,
+        "compression_ratio_threshold": None if musical else 2.0,
         "log_prob_threshold": -1.0,
         "no_speech_threshold": settings["no_speech_threshold"],
     }
@@ -211,7 +214,21 @@ def transcribe_chunk(
         end = seg.end + offset_sec
         duration = end - start
 
-        if is_bad_segment(text, duration, language):
+        if musical:
+            if not text:
+                continue
+            words = getattr(seg, "words", None) or []
+            if words and all(w.start is not None and w.end is not None for w in words):
+                group = []
+                for word in words:
+                    if group and (len("".join(w.word for w in group) + word.word) > 84 or word.end - group[0].start > 6 or word.start - group[-1].end > 0.7):
+                        results.append({"start": group[0].start + offset_sec, "end": group[-1].end + offset_sec, "text": normalize_text("".join(w.word for w in group))})
+                        group = []
+                    group.append(word)
+                if group:
+                    results.append({"start": group[0].start + offset_sec, "end": group[-1].end + offset_sec, "text": normalize_text("".join(w.word for w in group))})
+                continue
+        elif is_bad_segment(text, duration, language):
             continue
 
         results.append(
@@ -282,7 +299,10 @@ def generate_srt(
     model = WhisperModel("large-v3", device="cpu", compute_type="int8")
 
     settings = get_profile_settings(audio_profile)
-    chunk_duration = settings["chunk_duration"]
+    if total_duration <= 0:
+        raise ValueError("El audio está vacío.")
+    musical = audio_profile in ("song", "vocals")
+    chunk_duration = settings["chunk_duration"] or total_duration
 
     all_segments = []
     chunk_index = 0
@@ -320,14 +340,14 @@ def generate_srt(
         chunk_index += 1
 
     print("5) Uniendo segmentos cercanos...")
-    final_segments = merge_close_segments(all_segments)
+    final_segments = all_segments if musical else merge_close_segments(all_segments)
 
     print("5.5) Partiendo subtítulos largos...")
-    final_segments = split_long_segments(
-        final_segments,
-        max_chars=110,
-        max_duration=7,
-    )
+    if not musical:
+        final_segments = split_long_segments(final_segments, max_chars=110, max_duration=7)
+    final_segments = [seg for seg in final_segments if seg["text"].strip() and seg["end"] > seg["start"]]
+    if not final_segments:
+        raise ValueError("No se reconoció texto en el audio. Revisa el idioma y el perfil.")
 
     print(f"6) Escribiendo SRT en: {srt_path}")
     write_srt(final_segments, srt_path)
